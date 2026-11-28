@@ -28,7 +28,7 @@
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.wrap{max-width:1280px;margin:0 auto;padding:0 16px}
+.wrap{max-width:1760px;margin:0 auto;padding:0 16px}
 .top{border-bottom:1px solid var(--line);background:var(--surface)}
 .top .wrap{display:flex;align-items:baseline;gap:16px;justify-content:space-between;padding-top:14px;padding-bottom:14px;flex-wrap:wrap}
 h1{margin:0;font:600 22px/1.2 ui-serif,Georgia,"Times New Roman",serif;letter-spacing:.2px}
@@ -74,11 +74,12 @@ input#anio{width:88px} input#tol{width:96px}
 .chip{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:999px;padding:5px 12px;font-size:13px}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .tablewrap{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:calc(100vh - 150px);box-shadow:var(--shadow)}
-table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;font-size:13.5px}
-th,td{padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
+@media (min-width:1240px){.tablewrap{overflow:visible;max-height:none}}
+table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;font-size:12px}
+th,td{padding:5px 4px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
 thead th{position:sticky;background:var(--head);z-index:2;font-weight:600;color:var(--ink)}
-thead tr:first-child th{top:0;text-align:center;border-bottom:1px solid var(--line-strong);font-size:12px;letter-spacing:.5px;text-transform:uppercase}
-thead tr:nth-child(2) th{top:31px;font-size:12px;color:var(--muted)}
+thead tr:first-child th{top:0;text-align:center;border-bottom:1px solid var(--line-strong);font-size:11.5px;letter-spacing:.4px;text-transform:uppercase}
+thead tr:nth-child(2) th{top:var(--h1,28px);font-size:11px;color:var(--muted)}
 th.g,td.g{border-left:1px solid var(--line-strong)}
 td.date,th.date{position:sticky;left:0;text-align:left;background:var(--surface);z-index:1;font-weight:500}
 thead th.date{background:var(--head);z-index:3}
@@ -90,7 +91,7 @@ tr.day.s-no td.date{background:color-mix(in srgb,var(--no) 6%,var(--surface))}
 td.z{color:var(--muted)}
 td.adelv{color:var(--adel);font-weight:600}
 .date small{color:var(--muted);font-weight:400;margin-left:6px;text-transform:capitalize}
-.pill{display:inline-block;min-width:44px;text-align:center;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill{display:inline-block;min-width:34px;text-align:center;padding:1px 5px;border-radius:999px;font-size:11px;font-weight:600}
 .pill.ok{background:var(--ok-bg);color:var(--ok)}
 .pill.adel{background:var(--adel-bg);color:var(--adel)}
 .pill.no{background:var(--no-bg);color:var(--no)}
@@ -540,7 +541,7 @@ function syncOpts(){
   $('#mes').value=S.month;$('#anio').value=S.year;
 }
 const pill=(st,short)=>{
-  const t={ok:'ok',adel:'ok · adel.',no:'no',na:'—',empty:''}[st];
+  const t={ok:'ok',adel:'ok·adel.',no:'no',na:'—',empty:''}[st];
   return `<span class="pill ${st}">${t}</span>`;
 };
 function render(){
@@ -563,8 +564,8 @@ function render(){
   const cell=(v,f=money,cls='')=>`<td class="${cls}${v!=null&&v===0?' z':''}">${f(v)}</td>`;
   const na=(src)=>!okSrc(src);
   let h=`<thead><tr><th class="date" rowspan="2">Fecha</th><th colspan="5" class="g">Efectivo · Playa</th><th colspan="5" class="g">Efectivo · Shop</th><th colspan="4" class="g">Combustibles (litros)</th><th colspan="3" class="g">Sobrantes y faltantes</th></tr>
-  <tr><th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th>Adelantos</th><th>CTRL</th>
-  <th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th>Adelantos</th><th>CTRL</th>
+  <tr><th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos">Adel.</th><th>CTRL</th>
+  <th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos">Adel.</th><th>CTRL</th>
   <th class="g">Aforadores</th><th>Ventas</th><th>Asiento</th><th>CTRL</th>
   <th class="g">Sob-Falt</th><th>Asiento</th><th>CTRL</th></tr></thead><tbody>`;
   for(const x of visible){
@@ -579,6 +580,7 @@ function render(){
   }
   if(!visible.length)h+=`<tr><td colspan="18" style="text-align:center;color:var(--muted);padding:24px">No hay días para este filtro.</td></tr>`;
   $('#grid').innerHTML=h+'</tbody>';
+  const tr1=$('#grid thead tr');if(tr1)$('#grid').style.setProperty('--h1',tr1.offsetHeight+'px');
 }
 function adCell(v){return v==null||zero(v)?`<td class="z"></td>`:`<td class="adelv">${money(v)}</td>`}
 
