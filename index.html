@@ -170,7 +170,7 @@ dialog::backdrop{background:rgba(10,14,12,.45)}
     <ul>
       <li><b>Efectivo PLAYA</b>: PROSEGUR (filas 1.ª y 3.ª del día) = BORRADOR <code>C12</code> = ASIENTO <code>B6</code>. Si hubo adelanto a un colaborador por faltante de caja: PROSEGUR = BORRADOR + adelantos (<code>C18</code>), y los adelantos de BORRADOR deben coincidir con la sección Adelantos del ASIENTO (columna B). Se muestra como <span class="pill adel">ok · adel.</span>.</li>
       <li><b>Efectivo SHOP</b>: PROSEGUR (2.ª fila del día) = BORRADOR <code>J10</code> = ASIENTO <code>B5</code> (más adelantos de Shop, <code>J18</code>, si los hubiera).</li>
-      <li><b>Combustibles</b>: AFORADORES (“Suma de N”) = PLANILLA VENTA (columna TOTALES) = ASIENTO (suma de litros <code>D5:D58</code>).</li>
+      <li><b>Combustibles</b>: AFORADORES (suma de las filas SUPER a GNC de cada día, p. ej. <code>C84:C88</code> el día 1) = PLANILLA VENTA (columna TOTALES) = ASIENTO (suma de litros <code>D5:D58</code>).</li>
       <li><b>Sobrantes y faltantes</b>: SOB-FALT + ASIENTO <code>G71</code> debe dar 0. También se marca si el ASIENTO tiene un valor y SOB-FALT no.</li>
       <li>Un día sin datos en ninguna fuente queda en blanco. Si falta algún archivo, el bloque que lo usa se muestra con “—”.</li>
     </ul>
@@ -322,19 +322,20 @@ function parseAforadores(buf,y,m){
   const sh=findMonthSheet(names,y,m);
   if(!sh)throw new Error(`No encontré la hoja “${MES_TXT[m-1]} ${y}”`);
   const ws=readSheets(buf,[sh]).Sheets[sh];
+  const rg=XLSX.utils.decode_range(ws['!ref']);
+  // bloque de totales por día: SUPER, INFINIA, D500, INFINIA DIESEL, GNC (5 filas); por defecto filas 84–88
+  let gnc=87;
+  for(let r=59;r<130;r++){if(norm(cellTxt(ws,r,0))==='GNC'){gnc=r;break}}
+  const first=gnc-4,hdr=gnc-5;
   const map={};
-  for(const a in ws){
-    if(a[0]==='!')continue;
-    const c=ws[a];
-    if(c.t!=='s'||c.v.length<9||c.v.slice(0,8).toLowerCase()!=='suma de ')continue;
-    const mt=/^Suma de (\d{1,2})$/i.exec(String(c.v).trim()); if(!mt)continue;
-    const p=XLSX.utils.decode_cell(a);
-    for(let k=1;k<=3;k++){
-      const v=cellNum(ws,p.r,p.c+k);
-      if(v!=null){ if(!(+mt[1] in map))map[+mt[1]]={v,addr:XLSX.utils.encode_cell({r:p.r,c:p.c+k})}; break; }
-    }
+  for(let c=2;c<=rg.e.c;c++){
+    const h=cellNum(ws,hdr,c);
+    if(!(Number.isInteger(h)&&h>=1&&h<=31)||h in map)continue;
+    let sum=0,hay=false;
+    for(let r=first;r<=gnc;r++){const v=cellNum(ws,r,c);if(v!=null){sum+=v;hay=true}}
+    if(hay)map[h]={v:sum,addr:`${colL(c)}${first+1}:${colL(c)}${gnc+1}`};
   }
-  if(!Object.keys(map).length)throw new Error('No encontré la tabla “Suma de N”');
+  if(!Object.keys(map).length)throw new Error('No encontré el bloque de totales por día (SUPER…GNC)');
   return {map,sheet:sh};
 }
 function parseVenta(buf,y,m){
@@ -623,7 +624,7 @@ function openDay(day){
   ],s.msgs,s.state==='adel'?`PROSEGUR ${money(s.P)} = BORRADOR ${money(s.B)} + adelantos ${money(s.ad)}.`:`PROSEGUR, BORRADOR y ASIENTO coinciden en ${money(s.P)}.`);
   const c=b.comb;
   h+=sec('Combustibles (litros)',c.state,[
-    ['AFORADORES',`${esc(S.cache[ckey('aforadores')]?.sheet||'')} · ${x.af?x.af.addr+' (Suma de '+dn+')':'—'}`,lit(x.af?.v)],
+    ['AFORADORES',`${esc(S.cache[ckey('aforadores')]?.sheet||'')} · ${x.af?x.af.addr+' (suma)':'—'}`,lit(x.af?.v)],
     ['PLANILLA VENTA',`${esc(S.cache[ckey('venta')]?.sheet||'')} · ${x.ve?x.ve.addr+' (TOTALES)':'—'}`,lit(x.ve?.v)],
     ['ASIENTO · suma de litros',`hoja ${dn} · D5:D58`,lit(x.as?.litros)]
   ],c.msgs,`Los tres coinciden en ${lit(c.K)} litros.`);
