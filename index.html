@@ -89,7 +89,8 @@ tr.day:hover td.date{background:color-mix(in srgb,var(--accent) 6%,var(--surface
 tr.day.s-no td{background:color-mix(in srgb,var(--no) 6%,var(--surface))}
 tr.day.s-no td.date{background:color-mix(in srgb,var(--no) 6%,var(--surface))}
 td.z{color:var(--muted)}
-td.adelv{color:var(--adel);font-weight:600}
+td.adelv,.advs{color:var(--adel);font-weight:600}
+.airev{color:var(--accent);font-weight:600}
 .date small{color:var(--muted);font-weight:400;margin-left:6px;text-transform:capitalize}
 .pill{display:inline-block;min-width:34px;text-align:center;padding:1px 5px;border-radius:999px;font-size:11px;font-weight:600}
 .pill.ok{background:var(--ok-bg);color:var(--ok)}
@@ -169,7 +170,7 @@ dialog::backdrop{background:rgba(10,14,12,.45)}
     <summary>Qué controla cada bloque</summary>
     <ul>
       <li><b>Efectivo PLAYA</b>: PROSEGUR (filas 1.ª y 3.ª del día) = BORRADOR <code>C12</code> = ASIENTO <code>B6</code>. Si hubo adelanto a un colaborador por faltante de caja: PROSEGUR = BORRADOR + adelantos (<code>C18</code>), y los adelantos de BORRADOR deben coincidir con la sección Adelantos del ASIENTO (columna B). Se muestra como <span class="pill adel">ok · adel.</span>.</li>
-      <li><b>Efectivo SHOP</b>: PROSEGUR (2.ª fila del día) = BORRADOR <code>J10</code> = ASIENTO <code>B5</code> (más adelantos de Shop, <code>J18</code>, si los hubiera).</li>
+      <li><b>Efectivo SHOP</b>: PROSEGUR (2.ª fila del día) = BORRADOR <code>J10</code> = ASIENTO <code>B5</code> (más adelantos de Shop, <code>J18</code>, si los hubiera). <b>Desde el 16/12/2026</b>, el concepto “aire y agua” (BORRADOR <code>H14/J14</code>, y la fila “aire y agua” de PROSEGUR) se suma en Full, no en Playa: PROSEGUR y BORRADOR deben coincidir en ese importe. La otra fila extra de PROSEGUR (cuenta corriente, etc.) sigue sumando en Playa.</li>
       <li><b>Combustibles</b>: AFORADORES (suma de las filas SUPER a GNC de cada día, p. ej. <code>C84:C88</code> el día 1) = PLANILLA VENTA (columna TOTALES) = ASIENTO (suma de litros <code>D5:D58</code>).</li>
       <li><b>Sobrantes y faltantes</b>: SOB-FALT + ASIENTO <code>G71</code> debe dar 0. También se marca si el ASIENTO tiene un valor y SOB-FALT no.</li>
       <li>Un día sin datos en ninguna fuente queda en blanco. Si falta algún archivo, el bloque que lo usa se muestra con “—”.</li>
@@ -219,6 +220,7 @@ const SRC={
   sobfalt:{label:'SOB-FALT',desc:'Hoja del mes'}
 };
 const KEYS=Object.keys(SRC);
+const AIRE_DESDE=20261216; // el concepto “aire y agua” (Full) rige desde el 16/12/2026
 const MONTHLY=new Set(['aforadores','venta','sobfalt']);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -291,7 +293,10 @@ function parseBorrador(buf){
       const p=[dn!=null?money(dn):dt,dn!=null?et:''].filter(Boolean).join(' · ');
       if(p||et)lines.push(p||et);
     }
-    out[day]={sheet:n,c10:num(ws,'C10'),c12:num(ws,'C12'),adel:cellNum(ws,rowA,2),j10:num(ws,'J10'),adelShop:cellNum(ws,rowH,9),lines,rowA:rowA+1};
+    // concepto “aire y agua” del lado Full (rótulo en columna H, importe en J; por defecto fila 14)
+    let rowAire=-1;
+    for(let r=10;r<17;r++){if(/aire\s*y\s*agua/i.test(cellTxt(ws,r,7)))rowAire=r}
+    out[day]={sheet:n,c10:num(ws,'C10'),c12:num(ws,'C12'),adel:cellNum(ws,rowA,2),j10:num(ws,'J10'),m11:num(ws,'M11'),aire:rowAire>=0?cellNum(ws,rowAire,9):null,aireRow:rowAire>=0?rowAire+1:14,adelShop:cellNum(ws,rowH,9),lines,rowA:rowA+1};
   }
   return out;
 }
@@ -392,8 +397,15 @@ function compute(){
     const o={day:d,key,wd:new Date(y,m-1,d).toLocaleDateString('es-AR',{weekday:'short'}).replace('.','')};
     const rows=has('prosegur')?(D('prosegur').map.get(key)||[]):null;
     o.pRows=rows;
-    o.P=rows?(rows.length?z(rows[0]?.ingreso)+z(rows[2]?.ingreso):null):null;
-    o.Ps=rows?(rows.length>1?z(rows[1]?.ingreso):(rows.length?null:null)):null;
+    // filas extra del día (3.ª en adelante): “aire y agua” suma en FULL (desde el 16/12/2026); la otra fila extra (cuenta corriente, etc.) suma en PLAYA
+    o.aireOn=key>=AIRE_DESDE;
+    const isAire=r=>o.aireOn&&/AIRE\s*Y\s*AGUA/.test(norm(r.sector));
+    const extra=rows?rows.slice(2):[];
+    o.aireRows=extra.filter(isAire);
+    const ext=extra.find(r=>!isAire(r))||null;
+    o.P=rows?(rows.length?z(rows[0]?.ingreso)+z(ext?.ingreso):null):null;
+    o.Ps=rows?(rows.length>1?z(rows[1]?.ingreso):null):null;
+    o.aireP=rows?o.aireRows.reduce((a,r)=>a+z(r.ingreso),0):null;
     o.bo=has('borrador')?(D('borrador')[d]||null):null;
     o.as=has('asiento')?(D('asiento')[d]||null):null;
     o.af=has('aforadores')?(D('aforadores').map[d]||null):null;
@@ -437,7 +449,8 @@ function blockPlaya(o){
 function blockShop(o){
   if(!okSrc('prosegur')||!okSrc('borrador')||!okSrc('asiento'))return mk('na');
   const P=z(o.Ps),B=z(o.bo?.j10),A=z(o.as?.b5),ad=z(o.bo?.adelShop);
-  if([P,B,A,ad].every(zero))return mk('empty');
+  const aP=o.aireOn?z(o.aireP):0,aB=o.aireOn?z(o.bo?.aire):0;
+  if([P,B,A,ad,aP,aB].every(zero))return mk('empty');
   const msgs=[];let ok,hasAd=!zero(ad);
   if(!hasAd){
     ok=eq(P,B)&&eq(B,A)&&A>0;
@@ -448,7 +461,8 @@ function blockShop(o){
     if(!eq(P,B+ad))msgs.push(`PROSEGUR (${money(P)}) ≠ BORRADOR + adelantos (${money(B+ad)}): diferencia ${sgn(P-B-ad)}.`);
     if(!eq(B,A))msgs.push(`BORRADOR (${money(B)}) ≠ ASIENTO (${money(A)}): diferencia ${sgn(B-A)}.`);
   }
-  return {state:ok?(hasAd?'adel':'ok'):'no',msgs,P,B,A,ad};
+  if(o.aireOn&&!eq(aP,aB)){ok=false;msgs.push(`Aire y agua: PROSEGUR (${money(aP)}) ≠ BORRADOR J14 (${money(aB)}): diferencia ${sgn(aP-aB)}.`)}
+  return {state:ok?(hasAd?'adel':'ok'):'no',msgs,P,B,A,ad,aP,aB};
 }
 function blockComb(o){
   if(!okSrc('aforadores')||!okSrc('venta')||!okSrc('asiento'))return mk('na');
@@ -566,7 +580,7 @@ function render(){
   const na=(src)=>!okSrc(src);
   let h=`<thead><tr><th class="date" rowspan="2">Fecha</th><th colspan="5" class="g">Efectivo · Playa</th><th colspan="5" class="g">Efectivo · Shop</th><th colspan="4" class="g">Combustibles (litros)</th><th colspan="3" class="g">Sobrantes y faltantes</th></tr>
   <tr><th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos">Adel.</th><th>CTRL</th>
-  <th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos">Adel.</th><th>CTRL</th>
+  <th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Aire y agua (azul) / Adelantos (ámbar)">Aire/Adel.</th><th>CTRL</th>
   <th class="g">Aforadores</th><th>Ventas</th><th>Asiento</th><th>CTRL</th>
   <th class="g">Sob-Falt</th><th>Asiento</th><th>CTRL</th></tr></thead><tbody>`;
   for(const x of visible){
@@ -575,13 +589,22 @@ function render(){
     h+=`<tr class="day s-${x.overall}" tabindex="0" data-d="${x.day}">
       <td class="date">${String(x.day).padStart(2,'0')}/${String(S.month).padStart(2,'0')}<small>${esc(x.wd)}</small></td>
       ${cell(v('prosegur',x.P),money,'g')}${cell(v('borrador',x.bo?.c12==null?null:x.bo.c12))}${cell(v('asiento',x.as?.b6))}${adCell(b.playa.state==='na'?null:(!zero(z(x.bo?.adel))?x.bo.adel:(!zero(z(x.as?.adel))?x.as.adel:null)))}<td>${pill(b.playa.state)}</td>
-      ${cell(v('prosegur',x.Ps),money,'g')}${cell(v('borrador',x.bo?.j10))}${cell(v('asiento',x.as?.b5))}${adCell(b.shop.state!=='na'&&!zero(z(x.bo?.adelShop))?x.bo.adelShop:null)}<td>${pill(b.shop.state)}</td>
+      ${cell(v('prosegur',x.Ps),money,'g')}${cell(v('borrador',x.bo?.j10))}${cell(v('asiento',x.as?.b5))}${shopExtra(b,x)}<td>${pill(b.shop.state)}</td>
       ${cell(v('aforadores',x.af?.v),lit,'g')}${cell(v('venta',x.ve?.v),lit)}${cell(v('asiento',x.as?.litros),lit)}<td>${pill(b.comb.state)}</td>
       ${cell(v('sobfalt',x.sf?.v),money,'g')}${cell(v('asiento',x.as?.g71),money)}<td>${pill(b.sob.state)}</td></tr>`;
   }
   if(!visible.length)h+=`<tr><td colspan="18" style="text-align:center;color:var(--muted);padding:24px">No hay días para este filtro.</td></tr>`;
   $('#grid').innerHTML=h+'</tbody>';
   const tr1=$('#grid thead tr');if(tr1)$('#grid').style.setProperty('--h1',tr1.offsetHeight+'px');
+}
+function shopExtra(b,x){
+  if(b.shop.state==='na')return '<td></td>';
+  const parts=[];
+  const aire=x.aireOn?(!zero(z(x.aireP))?x.aireP:(!zero(z(x.bo?.aire))?x.bo.aire:null)):null;
+  if(aire!=null)parts.push(`<span class="airev" title="Aire y agua">${money(aire)}</span>`);
+  const ad=x.bo?.adelShop;
+  if(ad!=null&&!zero(ad))parts.push(`<span class="advs" title="Adelantos">${money(ad)}</span>`);
+  return `<td>${parts.join(' ')}</td>`;
 }
 function adCell(v){return v==null||zero(v)?`<td class="z"></td>`:`<td class="adelv">${money(v)}</td>`}
 
@@ -617,11 +640,14 @@ function openDay(day){
     :`PROSEGUR, BORRADOR y ASIENTO coinciden en ${money(p.P)}.`);
   const s=b.shop;
   h+=sec('Efectivo · Shop',s.state,[
-    ['PROSEGUR','Hoja1 · 2.ª fila del día',money(x.Ps)],
+    ['PROSEGUR','Hoja1 · 2.ª fila del día (TIENDA)',money(x.Ps)],
+    ...(x.aireOn?[['PROSEGUR · aire y agua','Hoja1 · fila con rótulo “aire y agua”',money(x.aireP)]]:[]),
     ['BORRADOR · efectivo',`hoja ${d2} · J10`,money(x.bo?.j10)],
+    ...(x.aireOn?[['BORRADOR · aire y agua',`hoja ${d2} · J${x.bo?.aireRow||14}`,money(x.bo?.aire)]]:[]),
     ['BORRADOR · adelantos',`hoja ${d2} · J${x.bo?.rowA||18}`,money(x.bo?.adelShop)],
     ['ASIENTO · recaudación full',`hoja ${dn} · B5`,money(x.as?.b5)]
-  ],s.msgs,s.state==='adel'?`PROSEGUR ${money(s.P)} = BORRADOR ${money(s.B)} + adelantos ${money(s.ad)}.`:`PROSEGUR, BORRADOR y ASIENTO coinciden en ${money(s.P)}.`);
+  ],s.msgs,(s.state==='adel'?`PROSEGUR ${money(s.P)} = BORRADOR ${money(s.B)} + adelantos ${money(s.ad)}.`:`PROSEGUR, BORRADOR y ASIENTO coinciden en ${money(s.P)}.`)+
+    (x.aireOn&&(!zero(s.aP||0)||!zero(s.aB||0))?`<br>Aire y agua: PROSEGUR ${money(s.aP)} = BORRADOR ${money(s.aB)}. Total efectivo Full = ${money(s.P+s.aP)}${x.bo?.m11!=null?` (BORRADOR M11: ${money(x.bo.m11)})`:''}.`:''));
   const c=b.comb;
   h+=sec('Combustibles (litros)',c.state,[
     ['AFORADORES',`${esc(S.cache[ckey('aforadores')]?.sheet||'')} · ${x.af?x.af.addr+' (suma)':'—'}`,lit(x.af?.v)],
@@ -643,15 +669,15 @@ function openDay(day){
 
 /* ---------- exportar ---------- */
 function exportXls(){
-  const head=['Fecha','Playa · Prosegur','Playa · Borrador','Playa · Asiento','Playa · Adelantos','Playa · CTRL','Shop · Prosegur','Shop · Borrador','Shop · Asiento','Shop · CTRL','Litros · Aforadores','Litros · Ventas','Litros · Asiento','Litros · CTRL','Sob-Falt','Asiento G71','Sob-Falt · CTRL','Observaciones'];
+  const head=['Fecha','Playa · Prosegur','Playa · Borrador','Playa · Asiento','Playa · Adelantos','Playa · CTRL','Shop · Prosegur','Shop · Borrador','Shop · Asiento','Shop · Aire y agua (Prosegur)','Shop · Aire y agua (Borrador)','Shop · CTRL','Litros · Aforadores','Litros · Ventas','Litros · Asiento','Litros · CTRL','Sob-Falt','Asiento G71','Sob-Falt · CTRL','Observaciones'];
   const lab={ok:'ok',adel:'ok c/ adelanto',no:'NO',na:'—',empty:''};
   const rows=S.days.map(x=>{
     const b=x.blocks;
     const obs=Object.values(b).flatMap(k=>k.state==='no'?k.msgs:[]).join(' | ');
-    return [`${String(x.day).padStart(2,'0')}/${String(S.month).padStart(2,'0')}/${S.year}`,x.P,x.bo?.c12??null,x.as?.b6??null,x.bo?.adel??null,lab[b.playa.state],x.Ps,x.bo?.j10??null,x.as?.b5??null,lab[b.shop.state],x.af?.v??null,x.ve?.v??null,x.as?.litros??null,lab[b.comb.state],x.sf?.v??null,x.as?.g71??null,lab[b.sob.state],obs];
+    return [`${String(x.day).padStart(2,'0')}/${String(S.month).padStart(2,'0')}/${S.year}`,x.P,x.bo?.c12??null,x.as?.b6??null,x.bo?.adel??null,lab[b.playa.state],x.Ps,x.bo?.j10??null,x.as?.b5??null,x.aireOn?x.aireP:null,x.aireOn?(x.bo?.aire??null):null,lab[b.shop.state],x.af?.v??null,x.ve?.v??null,x.as?.litros??null,lab[b.comb.state],x.sf?.v??null,x.as?.g71??null,lab[b.sob.state],obs];
   });
   const ws=XLSX.utils.aoa_to_sheet([head,...rows]);
-  ws['!cols']=head.map((h,i)=>({wch:i===0?11:i===17?70:16}));
+  ws['!cols']=head.map((h,i)=>({wch:i===0?11:i===19?70:16}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'CTRL');
   XLSX.writeFile(wb,`CTRL ${MES_TXT[S.month-1]} ${S.year}.xlsx`);
 }
