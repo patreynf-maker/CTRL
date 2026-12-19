@@ -169,7 +169,7 @@ dialog::backdrop{background:rgba(10,14,12,.45)}
   <details class="rules">
     <summary>Qué controla cada bloque</summary>
     <ul>
-      <li><b>Efectivo PLAYA</b>: PROSEGUR (filas 1.ª y 3.ª del día) = BORRADOR <code>C12</code> = ASIENTO <code>B6</code>. Si hubo adelanto a un colaborador por faltante de caja: PROSEGUR = BORRADOR + adelantos (<code>C18</code>), y los adelantos de BORRADOR deben coincidir con la sección Adelantos del ASIENTO (columna B). Se muestra como <span class="pill adel">ok · adel.</span>.</li>
+      <li><b>Efectivo PLAYA</b>: PROSEGUR (fila 1.ª + ingresos extra del día, como pagos de cuentas corrientes) = BORRADOR <code>C12</code> = ASIENTO <code>B6</code>. Si la cuenta corriente se cobró fuera del efectivo contado (BORRADOR <code>C9</code>, entra en el total <code>C10</code> pero no en <code>C12</code>), PROSEGUR y ASIENTO deben igualar BORRADOR + esa cta. cte. Si hubo adelanto a un colaborador por faltante de caja: PROSEGUR = BORRADOR + adelantos (<code>C18</code>), y los adelantos de BORRADOR deben coincidir con la sección Adelantos del ASIENTO (columna B). Se muestra como <span class="pill adel">ok · adel.</span>.</li>
       <li><b>Efectivo SHOP</b>: PROSEGUR (2.ª fila del día) = BORRADOR <code>J10</code> = ASIENTO <code>B5</code> (más adelantos de Shop, <code>J18</code>, si los hubiera). <b>Desde el 16/12/2026</b>, el concepto “aire y agua” (BORRADOR <code>H14/J14</code>, y la fila “aire y agua” de PROSEGUR) se suma en Full, no en Playa: PROSEGUR y BORRADOR deben coincidir en ese importe. La otra fila extra de PROSEGUR (cuenta corriente, etc.) sigue sumando en Playa.</li>
       <li><b>Combustibles</b>: AFORADORES (suma de las filas SUPER a GNC de cada día, p. ej. <code>C84:C88</code> el día 1) = PLANILLA VENTA (columna TOTALES) = ASIENTO (suma de litros <code>D5:D58</code>).</li>
       <li><b>Sobrantes y faltantes</b>: SOB-FALT + ASIENTO <code>G71</code> debe dar 0. También se marca si el ASIENTO tiene un valor y SOB-FALT no.</li>
@@ -296,7 +296,7 @@ function parseBorrador(buf){
     // concepto “aire y agua” del lado Full (rótulo en columna H, importe en J; por defecto fila 14)
     let rowAire=-1;
     for(let r=10;r<17;r++){if(/aire\s*y\s*agua/i.test(cellTxt(ws,r,7)))rowAire=r}
-    out[day]={sheet:n,c10:num(ws,'C10'),c12:num(ws,'C12'),adel:cellNum(ws,rowA,2),j10:num(ws,'J10'),m11:num(ws,'M11'),aire:rowAire>=0?cellNum(ws,rowAire,9):null,aireRow:rowAire>=0?rowAire+1:14,adelShop:cellNum(ws,rowH,9),lines,rowA:rowA+1};
+    out[day]={sheet:n,c10:num(ws,'C10'),c12:num(ws,'C12'),adel:cellNum(ws,rowA,2),j10:num(ws,'J10'),m11:num(ws,'M11'),c9:num(ws,'C9'),c9Label:txt(ws,'A9'),aire:rowAire>=0?cellNum(ws,rowAire,9):null,aireRow:rowAire>=0?rowAire+1:14,adelShop:cellNum(ws,rowH,9),lines,rowA:rowA+1};
   }
   return out;
 }
@@ -402,8 +402,9 @@ function compute(){
     const isAire=r=>o.aireOn&&/AIRE\s*Y\s*AGUA/.test(norm(r.sector));
     const extra=rows?rows.slice(2):[];
     o.aireRows=extra.filter(isAire);
-    const ext=extra.find(r=>!isAire(r))||null;
-    o.P=rows?(rows.length?z(rows[0]?.ingreso)+z(ext?.ingreso):null):null;
+    o.ctaRows=extra.filter(r=>!isAire(r)&&r.ingreso!=null);
+    o.ctaP=o.ctaRows.reduce((a,r)=>a+z(r.ingreso),0);
+    o.P=rows?(rows.length?z(rows[0]?.ingreso)+o.ctaP:null):null;
     o.Ps=rows?(rows.length>1?z(rows[1]?.ingreso):null):null;
     o.aireP=rows?o.aireRows.reduce((a,r)=>a+z(r.ingreso),0):null;
     o.bo=has('borrador')?(D('borrador')[d]||null):null;
@@ -424,19 +425,23 @@ function mk(state,msgs=[]){return {state,msgs}}
 function blockPlaya(o){
   if(!okSrc('prosegur')||!okSrc('borrador')||!okSrc('asiento'))return mk('na');
   const P=z(o.P),B=z(o.bo?.c12),A=z(o.as?.b6),adB=z(o.bo?.adel),adBt=adB+z(o.bo?.adelShop),adA=z(o.as?.adel);
+  // Cta. cte. cobrada fuera del efectivo contado: BORRADOR la declara en C9 (entra en el total C10 pero no en C12)
+  const c9=z(o.bo?.c9),gap=o.bo?.c10!=null?z(o.bo.c10)-B-adB:0;
+  const ct=(!zero(c9)&&!zero(gap)&&eq(gap,c9))?c9:0;
+  const Bx=B+ct,lb=ct?'BORRADOR + cta cte':'BORRADOR';
   if([P,B,A,adB,adBt,adA].every(zero))return mk('empty');
   const msgs=[];
   const hasAd=!zero(adBt)||!zero(adA);
   let ok;
   if(!hasAd){
-    ok=eq(P,B)&&eq(B,A)&&A>0;
-    if(!eq(P,B))msgs.push(`PROSEGUR (${money(P)}) ≠ BORRADOR (${money(B)}): diferencia ${sgn(P-B)} sin adelanto registrado.`);
-    if(!eq(B,A))msgs.push(`BORRADOR (${money(B)}) ≠ ASIENTO (${money(A)}): diferencia ${sgn(B-A)}.`);
-    if(eq(P,B)&&eq(B,A)&&!(A>0))msgs.push('Los importes coinciden pero no son positivos.');
+    ok=eq(P,Bx)&&eq(Bx,A)&&A>0;
+    if(!eq(P,Bx))msgs.push(`PROSEGUR (${money(P)}) ≠ ${lb} (${money(Bx)}): diferencia ${sgn(P-Bx)} sin adelanto registrado.`);
+    if(!eq(Bx,A))msgs.push(`${lb} (${money(Bx)}) ≠ ASIENTO (${money(A)}): diferencia ${sgn(Bx-A)}.`);
+    if(eq(P,Bx)&&eq(Bx,A)&&!(A>0))msgs.push('Los importes coinciden pero no son positivos.');
   }else{
-    ok=eq(P,B+adB)&&eq(B,A)&&eq(adBt,adA);
-    if(!eq(P,B+adB))msgs.push(`PROSEGUR (${money(P)}) ≠ BORRADOR + adelantos (${money(B)} + ${money(adB)} = ${money(B+adB)}): diferencia ${sgn(P-B-adB)}.`);
-    if(!eq(B,A))msgs.push(`BORRADOR (${money(B)}) ≠ ASIENTO (${money(A)}): diferencia ${sgn(B-A)}.`);
+    ok=eq(P,Bx+adB)&&eq(Bx,A)&&eq(adBt,adA);
+    if(!eq(P,Bx+adB))msgs.push(`PROSEGUR (${money(P)}) ≠ ${lb} + adelantos (${money(Bx)} + ${money(adB)} = ${money(Bx+adB)}): diferencia ${sgn(P-Bx-adB)}.`);
+    if(!eq(Bx,A))msgs.push(`${lb} (${money(Bx)}) ≠ ASIENTO (${money(A)}): diferencia ${sgn(Bx-A)}.`);
     if(!eq(adBt,adA))msgs.push(`Adelantos de BORRADOR (${money(adBt)}) ≠ adelantos del ASIENTO (${money(adA)}).`);
   }
   if(!ok){
@@ -444,7 +449,7 @@ function blockPlaya(o){
     if(!o.bo)msgs.push('BORRADOR: no existe la hoja de este día.');
     if(!o.as)msgs.push('ASIENTO: no existe la hoja de este día.');
   }
-  return {state:ok?(hasAd?'adel':'ok'):'no',msgs,P,B,A,adB,adBt,adA};
+  return {state:ok?(hasAd?'adel':'ok'):'no',msgs,P,B,A,adB,adBt,adA,ct};
 }
 function blockShop(o){
   if(!okSrc('prosegur')||!okSrc('borrador')||!okSrc('asiento'))return mk('na');
@@ -579,7 +584,7 @@ function render(){
   const cell=(v,f=money,cls='')=>`<td class="${cls}${v!=null&&v===0?' z':''}">${f(v)}</td>`;
   const na=(src)=>!okSrc(src);
   let h=`<thead><tr><th class="date" rowspan="2">Fecha</th><th colspan="5" class="g">Efectivo · Playa</th><th colspan="5" class="g">Efectivo · Shop</th><th colspan="4" class="g">Combustibles (litros)</th><th colspan="3" class="g">Sobrantes y faltantes</th></tr>
-  <tr><th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos">Adel.</th><th>CTRL</th>
+  <tr><th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Adelantos (ámbar) / Cta. cte. fuera del efectivo (azul)">Adel./Cta</th><th>CTRL</th>
   <th class="g">Prosegur</th><th>Borrador</th><th>Asiento</th><th title="Aire y agua (azul) / Adelantos (ámbar)">Aire/Adel.</th><th>CTRL</th>
   <th class="g">Aforadores</th><th>Ventas</th><th>Asiento</th><th>CTRL</th>
   <th class="g">Sob-Falt</th><th>Asiento</th><th>CTRL</th></tr></thead><tbody>`;
@@ -588,7 +593,7 @@ function render(){
     const v=(src,val)=>na(src)?null:val;
     h+=`<tr class="day s-${x.overall}" tabindex="0" data-d="${x.day}">
       <td class="date">${String(x.day).padStart(2,'0')}/${String(S.month).padStart(2,'0')}<small>${esc(x.wd)}</small></td>
-      ${cell(v('prosegur',x.P),money,'g')}${cell(v('borrador',x.bo?.c12==null?null:x.bo.c12))}${cell(v('asiento',x.as?.b6))}${adCell(b.playa.state==='na'?null:(!zero(z(x.bo?.adel))?x.bo.adel:(!zero(z(x.as?.adel))?x.as.adel:null)))}<td>${pill(b.playa.state)}</td>
+      ${cell(v('prosegur',x.P),money,'g')}${cell(v('borrador',x.bo?.c12==null?null:x.bo.c12))}${cell(v('asiento',x.as?.b6))}${playaExtra(b,x)}<td>${pill(b.playa.state)}</td>
       ${cell(v('prosegur',x.Ps),money,'g')}${cell(v('borrador',x.bo?.j10))}${cell(v('asiento',x.as?.b5))}${shopExtra(b,x)}<td>${pill(b.shop.state)}</td>
       ${cell(v('aforadores',x.af?.v),lit,'g')}${cell(v('venta',x.ve?.v),lit)}${cell(v('asiento',x.as?.litros),lit)}<td>${pill(b.comb.state)}</td>
       ${cell(v('sobfalt',x.sf?.v),money,'g')}${cell(v('asiento',x.as?.g71),money)}<td>${pill(b.sob.state)}</td></tr>`;
@@ -604,6 +609,14 @@ function shopExtra(b,x){
   if(aire!=null)parts.push(`<span class="airev" title="Aire y agua">${money(aire)}</span>`);
   const ad=x.bo?.adelShop;
   if(ad!=null&&!zero(ad))parts.push(`<span class="advs" title="Adelantos">${money(ad)}</span>`);
+  return `<td>${parts.join(' ')}</td>`;
+}
+function playaExtra(b,x){
+  if(b.playa.state==='na')return '<td></td>';
+  const parts=[];
+  if(b.playa.ct)parts.push(`<span class="airev" title="Cta. cte. cobrada fuera del efectivo contado">${money(b.playa.ct)}</span>`);
+  const ad=!zero(z(x.bo?.adel))?x.bo.adel:(!zero(z(x.as?.adel))?x.as.adel:null);
+  if(ad!=null)parts.push(`<span class="advs" title="Adelantos">${money(ad)}</span>`);
   return `<td>${parts.join(' ')}</td>`;
 }
 function adCell(v){return v==null||zero(v)?`<td class="z"></td>`:`<td class="adelv">${money(v)}</td>`}
@@ -629,14 +642,16 @@ function openDay(day){
   let h='';
   const p=b.playa;
   h+=sec('Efectivo · Playa',p.state,[
-    ['PROSEGUR',`Hoja1 · filas 1.ª y 3.ª del día${x.pRows&&x.pRows[0]?` (${esc(x.pRows[0].sector||'s/rótulo')})`:''}`,money(x.P)],
+    ['PROSEGUR',`Hoja1 · fila 1.ª${x.pRows&&x.pRows[0]?` (${esc(x.pRows[0].sector||'s/rótulo')})`:''} + ingresos extra del día (cta. cte., etc.${x.ctaRows&&x.ctaRows.length?': '+x.ctaRows.map(r=>esc(r.sector||'s/rótulo')+' '+money(r.ingreso)).join(', '):''})`,money(x.P)],
     ['BORRADOR · efectivo',`hoja ${d2} · C12`,money(x.bo?.c12)],
     ['BORRADOR · adelantos',`hoja ${d2} · C${x.bo?.rowA||18}${adLines?`<span class="sub">${adLines}</span>`:''}`,money(x.bo?.adel)],
     ['BORRADOR · total declarado',`hoja ${d2} · C10`,money(x.bo?.c10)],
+    ...(!zero(z(x.bo?.c9))?[['BORRADOR · cta. cte.',`hoja ${d2} · C9${x.bo?.c9Label?' · '+esc(x.bo.c9Label):''}`,money(x.bo?.c9)]]:[]),
     ['ASIENTO · a depositar',`hoja ${dn} · B6`,money(x.as?.b6)],
     ['ASIENTO · adelantos',`hoja ${dn} · ${x.as?.adelRange||'B72:B84'}${adItems?`<span class="sub">${adItems}</span>`:''}`,money(x.as?.adel)]
   ],p.msgs,p.state==='adel'
-    ?`PROSEGUR ${money(p.P)} = BORRADOR ${money(p.B)} + adelantos ${money(p.adB)}; ASIENTO ${money(p.A)} y adelantos ${money(p.adA)} coinciden.`
+    ?`PROSEGUR ${money(p.P)} = BORRADOR ${money(p.B)}${p.ct?` + cta cte ${money(p.ct)}`:''} + adelantos ${money(p.adB)}; ASIENTO ${money(p.A)} y adelantos ${money(p.adA)} coinciden.`
+    :p.ct?`PROSEGUR ${money(p.P)} = BORRADOR efectivo ${money(p.B)} + cta cte cobrada fuera del efectivo ${money(p.ct)}; ASIENTO ${money(p.A)} coincide.`
     :`PROSEGUR, BORRADOR y ASIENTO coinciden en ${money(p.P)}.`);
   const s=b.shop;
   h+=sec('Efectivo · Shop',s.state,[
